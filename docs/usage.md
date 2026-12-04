@@ -23,6 +23,13 @@ Hex-Feld und das Icon kann über den Home-Assistant-Icon-Picker gewählt werden.
 Änderungen an einem Mode gelten automatisch für jede Zuordnung, die seine
 stabile Mode-ID verwendet.
 
+Die Bereiche **Allgemeine Einstellungen** und **Mode-Bibliothek** lassen sich
+über ihre Überschrift einklappen. Die allgemeinen Einstellungen sind beim
+Öffnen des Panels zunächst eingeklappt; die Mode-Bibliothek bleibt als
+Drag-and-Drop-Quelle zunächst sichtbar und kann auf kleinen Bildschirmen bei
+Bedarf ebenfalls eingeklappt werden. Zum Hinzufügen eines Modes muss die
+Bibliothek geöffnet sein.
+
 Die Mode-Bibliothek ist alphabetisch sortiert und liegt mit flachen Kacheln
 oberhalb der Heizpläne. Dadurch bleiben die Modes als Drag-and-Drop-Quelle
 sichtbar, während bei vielen Heizplänen ausschließlich der darunterliegende

@@ -11,6 +11,8 @@ entities and uses centrally managed modes with target temperatures.
   targets use an animated drop indicator, while plans that already contain the
   mode show a red blocked indicator; with many plans, only the heating-plan
   area scrolls
+- collapsible general settings and mode library to preserve space on small
+  screens while keeping the mode library available for drag-and-drop
 - per-plan mode state with play/pause and configurable priority
 - any number of heating plans and mode assignments
 - complete heating-plan duplication with new stable IDs and a paused copy
