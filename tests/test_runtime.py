@@ -43,7 +43,15 @@ class FakeStates:
 
     def async_all(self, domain):
         return [
-            state for entity_id, state in self.values.items() if entity_id.startswith(f"{domain}.")
+            state
+            if hasattr(state, "entity_id")
+            else SimpleNamespace(
+                entity_id=entity_id,
+                state=state.state,
+                attributes=getattr(state, "attributes", {}),
+            )
+            for entity_id, state in self.values.items()
+            if entity_id.startswith(f"{domain}.")
         ]
 
 
