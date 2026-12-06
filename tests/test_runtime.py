@@ -62,6 +62,9 @@ class FakeBus:
     def __init__(self):
         self.events = []
 
+    def async_listen(self, *_args, **_kwargs):
+        return lambda: None
+
     def async_fire(self, event, data):
         self.events.append((event, data))
 
