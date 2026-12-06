@@ -777,7 +777,9 @@ def next_effective_transition(
         state_schedule, modes, cursor, holiday_region=holiday_region
     )
     current_signature = _match_signature(current)
-    manual_until = initial_until if initial_until is not None and initial_until > local_now else None
+    manual_until = (
+        initial_until if initial_until is not None and initial_until > local_now else None
+    )
 
     while True:
         point = _next_scheduled_point(
