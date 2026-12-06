@@ -77,6 +77,11 @@ class FakeBus:
         self.events.append((event, data))
 
 
+class FakeEntityRegistry:
+    def async_get(self, _entity_id):
+        return None
+
+
 class FakeHass:
     def __init__(self):
         self.config = SimpleNamespace(
@@ -124,6 +129,11 @@ def planner_payload():
 def fake_runtime(monkeypatch):
     FakeStore.values = {}
     monkeypatch.setattr(runtime_module, "Store", FakeStore)
+    monkeypatch.setattr(
+        runtime_module.er,
+        "async_get",
+        lambda _hass: FakeEntityRegistry(),
+    )
     monkeypatch.setattr(
         runtime_module,
         "async_track_point_in_time",
