@@ -623,9 +623,7 @@ def next_activation(
     assert zone is not None
     mode_by_id = _mode_map(modes)
     day_limit = max(0, days)
-    search_end = _at_local(
-        local_now.date() + timedelta(days=day_limit + 1), "00:00", zone
-    )
+    search_end = _at_local(local_now.date() + timedelta(days=day_limit + 1), "00:00", zone)
     for offset in range(day_limit + 1):
         day = local_now.date() + timedelta(days=offset)
         weekday = WEEKDAYS[day.weekday()]
@@ -674,9 +672,7 @@ def _schedule_after_auto_point(
         state = dict(assignment)
         events = [
             event
-            for event in _next_auto_events(
-                state, previous, holiday_region=holiday_region
-            )
+            for event in _next_auto_events(state, previous, holiday_region=holiday_region)
             if event[0] == now
         ]
         if events:
@@ -781,11 +777,7 @@ def next_effective_transition(
         state_schedule, modes, cursor, holiday_region=holiday_region
     )
     current_signature = _match_signature(current)
-    manual_until = (
-        initial_until
-        if initial_until is not None and initial_until > local_now
-        else None
-    )
+    manual_until = initial_until if initial_until is not None and initial_until > local_now else None
 
     while True:
         point = _next_scheduled_point(
@@ -795,8 +787,10 @@ def next_effective_transition(
             holiday_region=holiday_region,
             days=lookahead_days,
         )
-        if manual_until is not None and manual_until > cursor and (
-            point is None or manual_until < point
+        if (
+            manual_until is not None
+            and manual_until > cursor
+            and (point is None or manual_until < point)
         ):
             point = manual_until
         if point is None or point > horizon or point <= cursor:
@@ -810,9 +804,7 @@ def next_effective_transition(
             cursor = point
             continue
 
-        candidate = select_active_mode(
-            point_schedule, modes, point, holiday_region=holiday_region
-        )
+        candidate = select_active_mode(point_schedule, modes, point, holiday_region=holiday_region)
         candidate_signature = _match_signature(candidate)
         if candidate_signature != current_signature:
             return point, candidate

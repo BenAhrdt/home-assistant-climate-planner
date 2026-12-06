@@ -1314,9 +1314,7 @@ class PlannerRuntime:
                 self.active[schedule["id"]] = match
                 if schedule["enabled"]:
                     upcoming = (
-                        next_activation(
-                            schedule, modes, now, holiday_region=self._holiday_region
-                        )
+                        next_activation(schedule, modes, now, holiday_region=self._holiday_region)
                         if override
                         else next_effective_activation(
                             schedule, modes, now, holiday_region=self._holiday_region
@@ -1327,9 +1325,7 @@ class PlannerRuntime:
                 # Automatic state changes still need a timer so their persisted
                 # enable state is updated even when they do not change the
                 # effective climate target.
-                automatic_date = next_auto_date(
-                    schedule, now, holiday_region=self._holiday_region
-                )
+                automatic_date = next_auto_date(schedule, now, holiday_region=self._holiday_region)
                 if automatic_date:
                     next_points.append(automatic_date)
                 if override and override.get("until"):

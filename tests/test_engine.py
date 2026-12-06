@@ -358,12 +358,7 @@ def test_next_effective_activation_skips_lower_priority_phase():
         ]
     )
 
-    assert (
-        next_effective_activation(
-            value, modes, datetime(2026, 11, 9, 8, 0, tzinfo=ZONE)
-        )
-        is None
-    )
+    assert next_effective_activation(value, modes, datetime(2026, 11, 9, 8, 0, tzinfo=ZONE)) is None
 
 
 def test_next_effective_transition_skips_manual_expiry_without_effective_change():
@@ -409,15 +404,19 @@ def test_next_effective_activation_returns_higher_priority_start():
         ]
     )
 
-    assert next_effective_activation(
-        value, modes, datetime(2026, 11, 9, 8, 0, tzinfo=ZONE)
-    ).isoformat() == "2026-11-09T09:00:00+01:00"
-    assert next_effective_activation(
-        value, modes, datetime(2026, 11, 9, 10, 0, tzinfo=ZONE)
-    ).isoformat() == "2026-11-10T00:00:00+01:00"
-    transition = next_effective_transition(
-        value, modes, datetime(2026, 11, 9, 8, 0, tzinfo=ZONE)
+    assert (
+        next_effective_activation(
+            value, modes, datetime(2026, 11, 9, 8, 0, tzinfo=ZONE)
+        ).isoformat()
+        == "2026-11-09T09:00:00+01:00"
     )
+    assert (
+        next_effective_activation(
+            value, modes, datetime(2026, 11, 9, 10, 0, tzinfo=ZONE)
+        ).isoformat()
+        == "2026-11-10T00:00:00+01:00"
+    )
+    transition = next_effective_transition(value, modes, datetime(2026, 11, 9, 8, 0, tzinfo=ZONE))
     assert transition is not None
     assert transition[1] is not None and transition[1].mode["id"] == "high"
 
@@ -443,9 +442,12 @@ def test_next_effective_activation_returns_lower_mode_after_auto_off():
         ]
     )
 
-    assert next_effective_activation(
-        value, modes, datetime(2026, 11, 9, 10, 0, tzinfo=ZONE)
-    ).isoformat() == "2026-11-09T18:00:00+01:00"
+    assert (
+        next_effective_activation(
+            value, modes, datetime(2026, 11, 9, 10, 0, tzinfo=ZONE)
+        ).isoformat()
+        == "2026-11-09T18:00:00+01:00"
+    )
 
 
 def test_next_effective_activation_respects_manual_reactivation():
@@ -469,12 +471,7 @@ def test_next_effective_activation_respects_manual_reactivation():
         ]
     )
 
-    assert (
-        next_effective_activation(
-            value, modes, datetime(2026, 11, 9, 8, 0, tzinfo=ZONE)
-        )
-        is None
-    )
+    assert next_effective_activation(value, modes, datetime(2026, 11, 9, 8, 0, tzinfo=ZONE)) is None
 
 
 def test_individual_weekday_times_are_evaluated_independently():
