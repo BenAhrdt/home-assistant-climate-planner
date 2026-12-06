@@ -740,6 +740,36 @@ def next_effective_activation(
     skipped, so the returned point represents an actual planner transition.
     """
 
+    transition = next_effective_transition(
+        schedule,
+        modes,
+        now,
+        holiday_region=holiday_region,
+        lookahead_days=lookahead_days,
+    )
+    return transition[0] if transition else None
+
+
+def next_effective_transition(
+    schedule: dict,
+    modes: list[dict],
+    now: datetime,
+    *,
+    holiday_region: str = DEFAULT_HOLIDAY_REGION,
+    lookahead_days: int = 370,
+    initial_match: ActiveMatch | None = None,
+    initial_until: datetime | None = None,
+) -> tuple[datetime, ActiveMatch | None] | None:
+    """Return the next effective transition and the mode active afterwards.
+
+    ``initial_match`` and ``initial_until`` describe a temporary manual
+    activation. Scheduled points before ``initial_until`` are still applied to
+    the copied schedule, but they cannot end the manual activation. At its end
+    the automatic result is compared with the manually selected result, so a
+    low-priority phase that leaves the same mode and temperature effective is
+    not reported as a visible change.
+    """
+
     local_now = _local_now(now)
     horizon = local_now + timedelta(days=max(0, lookahead_days))
     cursor = local_now
@@ -747,10 +777,15 @@ def next_effective_activation(
         **schedule,
         "assignments": [dict(assignment) for assignment in schedule["assignments"]],
     }
-    current = select_active_mode(
+    current = initial_match or select_active_mode(
         state_schedule, modes, cursor, holiday_region=holiday_region
     )
     current_signature = _match_signature(current)
+    manual_until = (
+        initial_until
+        if initial_until is not None and initial_until > local_now
+        else None
+    )
 
     while True:
         point = _next_scheduled_point(
@@ -760,20 +795,32 @@ def next_effective_activation(
             holiday_region=holiday_region,
             days=lookahead_days,
         )
+        if manual_until is not None and manual_until > cursor and (
+            point is None or manual_until < point
+        ):
+            point = manual_until
         if point is None or point > horizon or point <= cursor:
             return None
         point_schedule = _schedule_after_auto_point(
             state_schedule, cursor, point, holiday_region=holiday_region
         )
+
+        if manual_until is not None and point < manual_until:
+            state_schedule = point_schedule
+            cursor = point
+            continue
+
         candidate = select_active_mode(
             point_schedule, modes, point, holiday_region=holiday_region
         )
         candidate_signature = _match_signature(candidate)
         if candidate_signature != current_signature:
-            return point
+            return point, candidate
         cursor = point
         state_schedule = point_schedule
         current_signature = candidate_signature
+        if manual_until is not None and point >= manual_until:
+            manual_until = None
 
 
 def _continuous_auto_segments(

@@ -10,6 +10,7 @@ from custom_components.climate_planner.engine import (
     next_activation,
     next_auto_date,
     next_effective_activation,
+    next_effective_transition,
     select_active_mode,
     week_view,
 )
@@ -365,6 +366,40 @@ def test_next_effective_activation_skips_lower_priority_phase():
     )
 
 
+def test_next_effective_transition_skips_manual_expiry_without_effective_change():
+    modes = [mode("low", "Low", 18), mode("high", "High", 22, priority=10)]
+    every_day = {
+        day: ["00:00"]
+        for day in (
+            "monday",
+            "tuesday",
+            "wednesday",
+            "thursday",
+            "friday",
+            "saturday",
+            "sunday",
+        )
+    }
+    value = schedule(
+        [
+            assignment("high-rule", "high", **every_day),
+            assignment("low-rule", "low", monday=["21:45"]),
+        ]
+    )
+    now = datetime(2026, 11, 9, 8, 0, tzinfo=ZONE)
+    manual_match = select_active_mode(value, modes, now)
+    transition = next_effective_transition(
+        value,
+        modes,
+        now,
+        initial_match=manual_match,
+        initial_until=datetime(2026, 11, 9, 21, 45, tzinfo=ZONE),
+        lookahead_days=1,
+    )
+
+    assert transition is None
+
+
 def test_next_effective_activation_returns_higher_priority_start():
     modes = [mode("low", "Low", 18), mode("high", "High", 22, priority=10)]
     value = schedule(
@@ -380,6 +415,11 @@ def test_next_effective_activation_returns_higher_priority_start():
     assert next_effective_activation(
         value, modes, datetime(2026, 11, 9, 10, 0, tzinfo=ZONE)
     ).isoformat() == "2026-11-10T00:00:00+01:00"
+    transition = next_effective_transition(
+        value, modes, datetime(2026, 11, 9, 8, 0, tzinfo=ZONE)
+    )
+    assert transition is not None
+    assert transition[1] is not None and transition[1].mode["id"] == "high"
 
 
 def test_next_effective_activation_returns_lower_mode_after_auto_off():

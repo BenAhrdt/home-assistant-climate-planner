@@ -60,6 +60,7 @@ from .engine import (
     next_activation,
     next_auto_date,
     next_effective_activation,
+    next_effective_transition,
     select_active_mode,
     week_view,
 )
@@ -416,6 +417,7 @@ class PlannerRuntime:
         schedules = deepcopy(self.data["schedules"])
         active: dict[str, dict | None] = {}
         next_events: dict[str, str | None] = {}
+        next_event_modes: dict[str, dict[str, Any] | None] = {}
         weeks: dict[str, dict] = {}
         for schedule in schedules:
             match = self.active.get(schedule["id"])
@@ -442,20 +444,31 @@ class PlannerRuntime:
                 if match
                 else None
             )
-            upcoming_points = []
+            next_event_modes[schedule["id"]] = None
+            transition = None
             if schedule["enabled"]:
-                upcoming = (
-                    next_activation(
-                        schedule, modes, now, holiday_region=self._holiday_region
-                    )
-                    if override
-                    else next_effective_activation(
-                        schedule, modes, now, holiday_region=self._holiday_region
-                    )
+                transition = next_effective_transition(
+                    schedule,
+                    modes,
+                    now,
+                    holiday_region=self._holiday_region,
+                    initial_match=match if override else None,
+                    initial_until=override.get("until") if override else None,
                 )
-                if upcoming:
-                    upcoming_points.append(upcoming)
-            next_event = min(upcoming_points) if upcoming_points else None
+            next_event = transition[0] if transition else None
+            next_match = transition[1] if transition else None
+            if next_match:
+                next_event_modes[schedule["id"]] = {
+                    "mode_id": next_match.mode["id"],
+                    "mode_name": next_match.mode["name"],
+                    "target_temperature": (
+                        next_match.phase.get(
+                            "target_temperature", next_match.mode["target_temperature"]
+                        )
+                        if isinstance(next_match.phase, dict)
+                        else next_match.mode["target_temperature"]
+                    ),
+                }
             next_events[schedule["id"]] = next_event.isoformat() if next_event else None
             weeks[schedule["id"]] = week_view(
                 schedule, modes, now, holiday_region=self._holiday_region
@@ -503,6 +516,7 @@ class PlannerRuntime:
             "last_activated": deepcopy(self._last_activated),
             "pending_activations": deepcopy(self._pending_activations),
             "next_events": next_events,
+            "next_event_modes": next_event_modes,
             "week_views": weeks,
             "timezone": self.hass.config.time_zone,
             "ready": self._started,

@@ -186,6 +186,59 @@ async def test_lower_priority_phase_does_not_reapply_active_high_priority_mode(f
 
 
 @pytest.mark.asyncio
+async def test_manual_high_priority_mode_hides_ineffective_next_phase(fake_runtime):
+    fake_runtime.states.values["climate.living"] = SimpleNamespace(state="heat")
+    payload = planner_payload()
+    payload["modes"] = [
+        {"id": "mode_play", "name": "Spielen", "target_temperature": 21.5, "priority": 0},
+        {
+            "id": "mode_absence",
+            "name": "Absenken bei Abwesenheit",
+            "target_temperature": 18.5,
+            "priority": 100,
+        },
+    ]
+    every_day = {
+        day: ["01:00"]
+        for day in (
+            "monday",
+            "tuesday",
+            "wednesday",
+            "thursday",
+            "friday",
+            "saturday",
+            "sunday",
+        )
+    }
+    payload["schedules"][0]["assignments"] = [
+        {
+            "id": "assignment_absence",
+            "mode_id": "mode_absence",
+            "enabled": True,
+            "weekday_rules": every_day,
+        },
+        {
+            "id": "assignment_play",
+            "mode_id": "mode_play",
+            "enabled": True,
+            "weekday_rules": {"monday": ["09:00"]},
+        },
+    ]
+    runtime = PlannerRuntime(fake_runtime, "entry")
+    runtime._now = lambda: datetime(2026, 11, 9, 7, 51, tzinfo=ZONE)
+    await runtime.async_start()
+    await runtime.async_replace(
+        {**payload, "revision": runtime.data["revision"]}, runtime.data["revision"]
+    )
+    await runtime.async_activate_mode("schedule_living", "mode_absence", "assignment_absence")
+
+    snapshot = await runtime.snapshot()
+    assert snapshot["next_events"]["schedule_living"] is None
+    assert snapshot["next_event_modes"]["schedule_living"] is None
+    await runtime.async_shutdown()
+
+
+@pytest.mark.asyncio
 async def test_labelled_window_is_matched_by_area_and_debounced(fake_runtime, monkeypatch):
     fake_runtime.states.values["climate.living"] = SimpleNamespace(state="heat")
     fake_runtime.states.values["climate.bedroom"] = SimpleNamespace(state="heat")
