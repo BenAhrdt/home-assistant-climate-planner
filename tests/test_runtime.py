@@ -1,4 +1,5 @@
 import asyncio
+import tempfile
 from copy import deepcopy
 from datetime import datetime
 from types import SimpleNamespace
@@ -68,6 +69,7 @@ class FakeBus:
 class FakeHass:
     def __init__(self):
         self.config = SimpleNamespace(
+            config_dir=tempfile.mkdtemp(prefix="climate-planner-tests-"),
             time_zone="Europe/Berlin",
             units=SimpleNamespace(temperature_unit=UnitOfTemperature.CELSIUS),
         )

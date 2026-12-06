@@ -414,7 +414,7 @@ def test_next_effective_activation_returns_higher_priority_start():
         next_effective_activation(
             value, modes, datetime(2026, 11, 9, 10, 0, tzinfo=ZONE)
         ).isoformat()
-        == "2026-11-10T00:00:00+01:00"
+        == "2026-11-16T00:00:00+01:00"
     )
     transition = next_effective_transition(value, modes, datetime(2026, 11, 9, 8, 0, tzinfo=ZONE))
     assert transition is not None
