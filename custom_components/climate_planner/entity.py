@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import Callable
 from typing import Any
@@ -26,6 +27,7 @@ class PlannerEntity(Entity):
         self.runtime = runtime
         self._entry_id = entry_id
         self._attr_unique_id = unique_id
+        self._state_update_handle: asyncio.Handle | None = None
 
     @property
     def device_info(self) -> dict[str, Any]:
@@ -54,10 +56,28 @@ class PlannerEntity(Entity):
 
     async def async_added_to_hass(self) -> None:
         self.async_on_remove(self.hass.bus.async_listen(EVENT_UPDATED, self._async_handle_update))
+        self.async_on_remove(self._cancel_scheduled_state_update)
 
     async def _async_handle_update(self, event: Event) -> None:
         if event.data.get("entry_id") == self._entry_id:
+            # Do not write state synchronously while dispatching the planner
+            # update event.  Every write emits state_reported, and doing that
+            # from inside an event listener can recursively queue an
+            # unbounded number of events in current Home Assistant cores.
+            if self._state_update_handle is None:
+                self._state_update_handle = self.hass.loop.call_soon(
+                    self._async_write_scheduled_state
+                )
+
+    def _async_write_scheduled_state(self) -> None:
+        self._state_update_handle = None
+        if self.runtime._started and getattr(self, "hass", None) is not None:
             self.async_write_ha_state()
+
+    def _cancel_scheduled_state_update(self) -> None:
+        if self._state_update_handle is not None:
+            self._state_update_handle.cancel()
+            self._state_update_handle = None
 
     def _schedule(self, schedule_id: str) -> dict[str, Any] | None:
         return next(
@@ -322,7 +342,7 @@ class PlannerEntityManager:
                 entity_registry.async_remove(entry.entity_id)
 
         device_registry = dr.async_get(self.hass)
-        for device in device_registry.devices.get_devices_for_config_entry_id(self.entry_id):
+        for device in dr.async_entries_for_config_entry(device_registry, self.entry_id):
             if not self._is_managed_device(device):
                 continue
             if entity_registry.entities.get_entries_for_device_id(

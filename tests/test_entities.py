@@ -168,6 +168,39 @@ def test_all_configuration_entities_are_grouped_by_scope():
 
 
 @pytest.mark.asyncio
+async def test_entity_update_events_are_coalesced_until_event_dispatch_finishes():
+    class FakeLoop:
+        def __init__(self):
+            self.callbacks = []
+
+        def call_soon(self, callback):
+            self.callbacks.append(callback)
+            return SimpleNamespace(cancel=lambda: None)
+
+    class FakeBus:
+        def async_listen(self, _event_type, _callback):
+            return lambda: None
+
+    loop = FakeLoop()
+    value = runtime()
+    value._started = True
+    hass = SimpleNamespace(data=value.hass.data, loop=loop, bus=FakeBus())
+    entity = ScheduleEnabledSwitch(value, "entry", "schedule_living")
+    entity.hass = hass
+    writes = []
+    entity.async_write_ha_state = lambda: writes.append(True)
+
+    await entity._async_handle_update(SimpleNamespace(data={"entry_id": "entry"}))
+    await entity._async_handle_update(SimpleNamespace(data={"entry_id": "entry"}))
+    await entity._async_handle_update(SimpleNamespace(data={"entry_id": "entry"}))
+
+    assert len(loop.callbacks) == 1
+    assert writes == []
+    loop.callbacks.pop()()
+    assert writes == [True]
+
+
+@pytest.mark.asyncio
 async def test_manager_removes_stale_schedule_entities_and_devices(monkeypatch):
     registry_entries = [
         SimpleNamespace(
@@ -203,14 +236,20 @@ async def test_manager_removes_stale_schedule_entities_and_devices(monkeypatch):
     removed_devices = []
 
     class FakeDeviceItems:
-        def get_devices_for_config_entry_id(self, _entry_id):
-            return [schedule_device, planner_device]
+        pass
 
     class FakeDeviceRegistry:
         devices = FakeDeviceItems()
 
         def async_remove_device(self, device_id):
             removed_devices.append(device_id)
+
+    monkeypatch.setattr(
+        entity_module.dr,
+        "async_entries_for_config_entry",
+        lambda _registry, _entry_id: [schedule_device, planner_device],
+        raising=False,
+    )
 
     monkeypatch.setattr(entity_module.er, "async_get", lambda _hass: FakeEntityRegistry())
     monkeypatch.setattr(entity_module.dr, "async_get", lambda _hass: FakeDeviceRegistry())
