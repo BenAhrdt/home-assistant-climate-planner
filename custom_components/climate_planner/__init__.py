@@ -199,7 +199,12 @@ def _remove_legacy_planner_device(hass: HomeAssistant, entry_id: str) -> None:
     """Remove the pre-0.1.14 single-device grouping after migration."""
 
     registry = dr.async_get(hass)
-    legacy = registry.async_get_device(identifiers={(DOMAIN, entry_id)})
+    get_device_by_identifier = getattr(registry, "async_get_device_by_identifier", None)
+    if get_device_by_identifier is not None:
+        legacy = get_device_by_identifier((DOMAIN, entry_id), entry_id)
+    else:
+        # Keep compatibility with Home Assistant versions before the scoped lookup API.
+        legacy = registry.async_get_device(identifiers={(DOMAIN, entry_id)})
     if legacy:
         registry.async_remove_device(legacy.id)
 
