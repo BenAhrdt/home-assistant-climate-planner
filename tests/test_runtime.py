@@ -139,6 +139,16 @@ def fake_runtime(monkeypatch):
         "async_track_point_in_time",
         lambda *_args, **_kwargs: lambda: None,
     )
+    monkeypatch.setattr(
+        runtime_module,
+        "async_track_state_change_event",
+        lambda *_args, **_kwargs: lambda: None,
+    )
+    monkeypatch.setattr(
+        runtime_module,
+        "async_call_later",
+        lambda *_args, **_kwargs: lambda: None,
+    )
     return FakeHass()
 
 
@@ -432,6 +442,82 @@ async def test_unavailable_climate_does_not_abort(fake_runtime):
     )
     assert fake_runtime.services.calls == []
     assert runtime._last_activated == {}
+    await runtime.async_shutdown()
+
+
+@pytest.mark.asyncio
+async def test_unavailable_climate_retries_until_entity_is_available(fake_runtime, monkeypatch):
+    delayed = []
+
+    def fake_call_later(_hass, delay, callback):
+        delayed.append((delay, callback))
+        return lambda: None
+
+    monkeypatch.setattr(runtime_module, "async_call_later", fake_call_later)
+    runtime = PlannerRuntime(fake_runtime, "entry")
+    await runtime.async_start()
+    await runtime.async_replace(
+        {**planner_payload(), "revision": runtime.data["revision"]}, runtime.data["revision"]
+    )
+
+    assert [delay for delay, _callback in delayed] == [10]
+    assert fake_runtime.services.calls == []
+    assert runtime._applied["schedule_living"] is None
+
+    fake_runtime.states.values["climate.living"] = SimpleNamespace(state="heat")
+    await delayed[-1][1](datetime.now(tz=ZONE))
+
+    assert fake_runtime.services.calls[-1][2]["temperature"] == 21.0
+    assert runtime._availability_retry_unsub is None
+    await runtime.async_shutdown()
+
+
+@pytest.mark.asyncio
+async def test_unavailable_climate_retry_window_is_bounded(fake_runtime, monkeypatch):
+    delayed = []
+
+    def fake_call_later(_hass, delay, callback):
+        delayed.append((delay, callback))
+        return lambda: None
+
+    monkeypatch.setattr(runtime_module, "async_call_later", fake_call_later)
+    runtime = PlannerRuntime(fake_runtime, "entry")
+    await runtime.async_start()
+    await runtime.async_replace(
+        {**planner_payload(), "revision": runtime.data["revision"]}, runtime.data["revision"]
+    )
+
+    index = 0
+    while index < len(delayed):
+        callback = delayed[index][1]
+        index += 1
+        await callback(datetime.now(tz=ZONE))
+
+    assert [delay for delay, _callback in delayed] == [10, 20, 30, 30]
+    assert runtime._availability_retry_unsub is None
+    await runtime.async_shutdown()
+
+
+@pytest.mark.asyncio
+async def test_climate_becoming_available_reapplies_pending_mode(fake_runtime):
+    runtime = PlannerRuntime(fake_runtime, "entry")
+    await runtime.async_start()
+    await runtime.async_replace(
+        {**planner_payload(), "revision": runtime.data["revision"]}, runtime.data["revision"]
+    )
+
+    fake_runtime.states.values["climate.living"] = SimpleNamespace(state="heat")
+    await runtime._async_climate_entity_state_changed(
+        SimpleNamespace(
+            data={
+                "entity_id": "climate.living",
+                "old_state": SimpleNamespace(state="unavailable"),
+                "new_state": SimpleNamespace(state="heat"),
+            }
+        )
+    )
+
+    assert fake_runtime.services.calls[-1][2]["temperature"] == 21.0
     await runtime.async_shutdown()
 
 

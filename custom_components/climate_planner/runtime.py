@@ -75,6 +75,10 @@ from .models import (
 
 _LOGGER = logging.getLogger(__name__)
 
+# Keep startup recovery bounded without making the planner depend on a
+# particular climate integration. The total retry window is 90 seconds.
+CLIMATE_AVAILABILITY_RETRY_DELAYS = (10, 20, 30, 30)
+
 
 class PlannerRuntime:
     """Own the authoritative planner document and its scheduled evaluation."""
@@ -110,6 +114,7 @@ class PlannerRuntime:
         self._pending_activations: dict[str, dict[str, float]] = {}
         self._timer_unsub = None
         self._window_unsub = None
+        self._climate_unsub = None
         self._window_registry_unsubs = []
         self._window_entity_targets: dict[str, set[tuple[str, str]]] = {}
         self._window_target_entities: dict[tuple[str, str], set[str]] = {}
@@ -117,6 +122,10 @@ class PlannerRuntime:
         self._window_pending: dict[tuple[str, str], tuple[bool, Any, float]] = {}
         self._data_lock = asyncio.Lock()
         self._evaluation_lock = asyncio.Lock()
+        self._availability_retry_unsub = None
+        self._availability_retry_index = 0
+        self._availability_retry_schedule_names: set[str] = set()
+        self._availability_retry_exhausted_logged = False
         self._started = False
 
     def _now(self):
@@ -199,6 +208,7 @@ class PlannerRuntime:
             await self.store.async_save(self.data)
         await self._async_restore_runtime_state()
         self._started = True
+        self._setup_climate_entity_listener()
         self._setup_window_registry_listeners()
         await self._async_refresh_window_tracking()
         await self.async_evaluate()
@@ -240,11 +250,96 @@ class PlannerRuntime:
         self._last_activated.clear()
         self._pending_activations.clear()
         self._clear_timer()
+        self._clear_climate_availability_retry()
+        if self._climate_unsub:
+            self._climate_unsub()
+            self._climate_unsub = None
         self._clear_window_tracking()
         self._window_overrides.clear()
         for unsubscribe in self._window_registry_unsubs:
             unsubscribe()
         self._window_registry_unsubs.clear()
+
+    def _configured_climate_entity_ids(self) -> list[str]:
+        return sorted(
+            {
+                entity_id
+                for schedule in self.data.get("schedules", [])
+                for entity_id in schedule.get("climate_entity_ids", [])
+                if isinstance(entity_id, str) and entity_id
+            }
+        )
+
+    def _setup_climate_entity_listener(self) -> None:
+        if self._climate_unsub:
+            self._climate_unsub()
+            self._climate_unsub = None
+        entity_ids = self._configured_climate_entity_ids()
+        if entity_ids:
+            self._climate_unsub = async_track_state_change_event(
+                self.hass,
+                entity_ids,
+                self._async_climate_entity_state_changed,
+            )
+
+    async def _async_climate_entity_state_changed(self, event) -> None:
+        """Re-evaluate when a target climate becomes available again."""
+        if not self._started:
+            return
+        entity_id = event.data.get("entity_id")
+        new_state = event.data.get("new_state")
+        old_state = event.data.get("old_state")
+        if entity_id is None or new_state is None:
+            return
+        if getattr(new_state, "state", None) in (STATE_UNKNOWN, STATE_UNAVAILABLE):
+            return
+        if old_state is not None and getattr(old_state, "state", None) not in (
+            STATE_UNKNOWN,
+            STATE_UNAVAILABLE,
+        ):
+            return
+        for schedule in self.data.get("schedules", []):
+            if entity_id in schedule.get("climate_entity_ids", []):
+                self._applied[schedule["id"]] = None
+        self._clear_climate_availability_retry()
+        await self.async_evaluate()
+
+    async def _async_climate_availability_retry(self, _now) -> None:
+        self._availability_retry_unsub = None
+        if self._started:
+            await self.async_evaluate()
+
+    def _clear_climate_availability_retry(self) -> None:
+        if self._availability_retry_unsub:
+            self._availability_retry_unsub()
+            self._availability_retry_unsub = None
+        self._availability_retry_index = 0
+        self._availability_retry_schedule_names.clear()
+        self._availability_retry_exhausted_logged = False
+
+    def _schedule_climate_availability_retry(self, schedule_names: set[str]) -> None:
+        if not self._started:
+            return
+        self._availability_retry_schedule_names.update(schedule_names)
+        if self._availability_retry_unsub:
+            return
+        if self._availability_retry_index >= len(CLIMATE_AVAILABILITY_RETRY_DELAYS):
+            if not self._availability_retry_exhausted_logged:
+                _LOGGER.warning(
+                    "Climate Planner stopped retrying after %s seconds because climate "
+                    "entities remained unavailable: %s",
+                    sum(CLIMATE_AVAILABILITY_RETRY_DELAYS),
+                    ", ".join(sorted(self._availability_retry_schedule_names)),
+                )
+                self._availability_retry_exhausted_logged = True
+            return
+        delay = CLIMATE_AVAILABILITY_RETRY_DELAYS[self._availability_retry_index]
+        self._availability_retry_index += 1
+        self._availability_retry_unsub = async_call_later(
+            self.hass,
+            delay,
+            self._async_climate_availability_retry,
+        )
 
     def _assignment_for_mode(
         self,
@@ -1000,6 +1095,8 @@ class PlannerRuntime:
                 ):
                     self._manual_overrides.pop(schedule_id, None)
                     self._applied[schedule_id] = None
+        self._setup_climate_entity_listener()
+        self._clear_climate_availability_retry()
         await self._async_refresh_window_tracking()
         await self.async_evaluate()
         return self.data["revision"]
@@ -1294,6 +1391,7 @@ class PlannerRuntime:
             modes = self.data["modes"]
             self.active = {}
             next_points = []
+            unavailable_schedule_names: set[str] = set()
             for schedule in self.data["schedules"]:
                 override = self._manual_overrides.get(schedule["id"])
                 if override and override.get("until") and now >= override["until"]:
@@ -1338,13 +1436,19 @@ class PlannerRuntime:
                     if desired:
                         previous = self._applied.get(schedule["id"])
                         record_activation = previous is None or previous[:3] != desired[:3]
-                        await self._apply_temperature(
+                        applied = await self._apply_temperature(
                             schedule,
                             match,
                             effective_temperatures,
                             record_activation=record_activation,
+                            log_unavailable=False,
                         )
-                    self._applied[schedule["id"]] = desired
+                        if applied:
+                            self._applied[schedule["id"]] = desired
+                        else:
+                            unavailable_schedule_names.add(schedule["name"])
+                    else:
+                        self._applied[schedule["id"]] = desired
             configured_ids = {schedule["id"] for schedule in self.data["schedules"]}
             for schedule_id in set(self._applied) - configured_ids:
                 self._applied.pop(schedule_id, None)
@@ -1373,6 +1477,10 @@ class PlannerRuntime:
                     self.hass, self._async_timer_fired, next_point
                 )
             self.hass.bus.async_fire(EVENT_UPDATED, {"entry_id": self.entry_id})
+            if unavailable_schedule_names:
+                self._schedule_climate_availability_retry(unavailable_schedule_names)
+            else:
+                self._clear_climate_availability_retry()
 
     async def _async_timer_fired(self, _when: datetime) -> None:
         self._timer_unsub = None
@@ -1385,6 +1493,7 @@ class PlannerRuntime:
         effective_temperatures: dict[str, float],
         *,
         record_activation: bool,
+        log_unavailable: bool = True,
     ) -> bool:
         entity_ids = schedule["climate_entity_ids"]
         available_entity_ids = [
@@ -1394,11 +1503,12 @@ class PlannerRuntime:
             and state.state not in (STATE_UNKNOWN, STATE_UNAVAILABLE)
         ]
         if not available_entity_ids:
-            _LOGGER.warning(
-                "Climate Planner could not apply mode for %s because all climate entities are unavailable: %s",
-                schedule["name"],
-                ", ".join(entity_ids),
-            )
+            if log_unavailable:
+                _LOGGER.warning(
+                    "Climate Planner could not apply mode for %s because all climate entities are unavailable: %s",
+                    schedule["name"],
+                    ", ".join(entity_ids),
+                )
             return False
         self._pending_activations[schedule["id"]] = {
             entity_id: float(effective_temperatures[entity_id])
